@@ -1,0 +1,62 @@
+name: "RocketFlag flag"
+description: "Read or change a RocketFlag feature flag from a workflow: enable or disable it, set a percentage rollout, or replace its cohorts."
+author: "RocketFlag"
+branding:
+  icon: "flag"
+  color: "orange"
+
+inputs:
+  token:
+    description: "RocketFlag management API token (starts with rf_). Store it as a repository secret. A write token is needed to change state; a read token is enough for read mode."
+    required: true
+  flag:
+    description: "The flag id, not its name. Find it in the console or with GET /api/v1/flags?name=."
+    required: true
+  env:
+    description: "Environment name. Required for projects with several environments, and rejected for single-environment projects."
+    required: false
+    default: ""
+  enabled:
+    description: "Set the flag on or off: \"true\" or \"false\". Leave unset to keep the current value."
+    required: false
+    default: ""
+  percentage:
+    description: "Set the rollout percentage, a whole number from 0 to 100. Leave unset to keep the current value."
+    required: false
+    default: ""
+  cohorts:
+    description: "Replace the cohort list. Newline or comma separated. Leave unset to keep the current list; set it to an empty string to clear the list."
+    required: false
+    default: "__rocketflag_unset__"
+  api-url:
+    description: "Base URL of the RocketFlag API."
+    required: false
+    default: "https://api.rocketflag.app"
+
+outputs:
+  enabled:
+    description: "Whether the flag is enabled after the action ran (\"true\" or \"false\")."
+    value: ${{ steps.flag.outputs.enabled }}
+  trafficPercentage:
+    description: "The flag's rollout percentage after the action ran (0 to 100)."
+    value: ${{ steps.flag.outputs.trafficPercentage }}
+  changed:
+    description: "\"true\" when the request changed the flag, \"false\" when it was already in the requested state or when the action only read it."
+    value: ${{ steps.flag.outputs.changed }}
+
+runs:
+  using: composite
+  steps:
+    - id: flag
+      shell: bash
+      # Inputs go through the environment, never interpolated into the script,
+      # so a crafted value cannot inject shell.
+      env:
+        RF_TOKEN: ${{ inputs.token }}
+        RF_FLAG: ${{ inputs.flag }}
+        RF_ENV: ${{ inputs.env }}
+        RF_ENABLED: ${{ inputs.enabled }}
+        RF_PERCENTAGE: ${{ inputs.percentage }}
+        RF_COHORTS: ${{ inputs.cohorts }}
+        RF_API_URL: ${{ inputs.api-url }}
+      run: bash "${{ github.action_path }}/scripts/flag.sh"

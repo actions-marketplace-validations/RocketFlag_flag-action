@@ -1,0 +1,106 @@
+name: test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run the action against the mock server
+        run: bash test/run.sh
+
+  composite-action:
+    # Runs the action itself (uses: ./) so the input defaults, including the
+    # __rocketflag_unset__ cohorts sentinel, and the env mapping are exercised.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start the mock server
+        id: mock
+        shell: bash
+        run: |
+          set -euo pipefail
+          export MOCK_PORT_FILE="$RUNNER_TEMP/mock.port" MOCK_RECORD_FILE="$RUNNER_TEMP/mock.json"
+          nohup python3 test/mock_server.py > "$RUNNER_TEMP/mock.log" 2>&1 &
+          for _ in $(seq 1 50); do [ -s "$MOCK_PORT_FILE" ] && break; sleep 0.1; done
+          [ -s "$MOCK_PORT_FILE" ] || { cat "$RUNNER_TEMP/mock.log"; exit 1; }
+          echo "port=$(cat "$MOCK_PORT_FILE")" >> "$GITHUB_OUTPUT"
+          echo "record=$MOCK_RECORD_FILE" >> "$GITHUB_OUTPUT"
+
+      - name: Read mode (no state inputs)
+        id: read
+        uses: ./
+        with:
+          token: rf_test_token
+          flag: ok-flag
+          api-url: http://127.0.0.1:${{ steps.mock.outputs.port }}
+
+      - name: Assert read mode
+        shell: bash
+        env:
+          ENABLED: ${{ steps.read.outputs.enabled }}
+          PERCENTAGE: ${{ steps.read.outputs.trafficPercentage }}
+          CHANGED: ${{ steps.read.outputs.changed }}
+          RECORD: ${{ steps.mock.outputs.record }}
+        run: |
+          set -euo pipefail
+          test "$ENABLED" = "true"
+          test "$PERCENTAGE" = "25"
+          test "$CHANGED" = "false"
+          # The unset cohorts default must not turn into a PATCH.
+          test "$(jq -r .method "$RECORD")" = "GET"
+          test "$(jq -r .path "$RECORD")" = "/api/v1/flags/ok-flag"
+
+      - name: Change mode (enabled, percentage and env)
+        id: change
+        uses: ./
+        with:
+          token: rf_test_token
+          flag: group-flag
+          env: staging
+          enabled: "true"
+          percentage: "50"
+          api-url: http://127.0.0.1:${{ steps.mock.outputs.port }}
+
+      - name: Assert change mode
+        shell: bash
+        env:
+          ENABLED: ${{ steps.change.outputs.enabled }}
+          PERCENTAGE: ${{ steps.change.outputs.trafficPercentage }}
+          CHANGED: ${{ steps.change.outputs.changed }}
+          RECORD: ${{ steps.mock.outputs.record }}
+        run: |
+          set -euo pipefail
+          test "$ENABLED" = "true"
+          test "$PERCENTAGE" = "50"
+          test "$CHANGED" = "true"
+          test "$(jq -r .method "$RECORD")" = "PATCH"
+          test "$(jq -r .query.env "$RECORD")" = "staging"
+          test "$(jq -c '.body | fromjson' "$RECORD")" = '{"enabled":true,"trafficPercentage":50}'
+
+      - name: Clear cohorts with an explicit empty string
+        id: clear
+        uses: ./
+        with:
+          token: rf_test_token
+          flag: ok-flag
+          cohorts: ""
+          api-url: http://127.0.0.1:${{ steps.mock.outputs.port }}
+
+      - name: Assert cohorts were cleared
+        shell: bash
+        env:
+          CHANGED: ${{ steps.clear.outputs.changed }}
+          RECORD: ${{ steps.mock.outputs.record }}
+        run: |
+          set -euo pipefail
+          test "$CHANGED" = "true"
+          test "$(jq -r .method "$RECORD")" = "PATCH"
+          test "$(jq -c '.body | fromjson' "$RECORD")" = '{"cohorts":[]}'
