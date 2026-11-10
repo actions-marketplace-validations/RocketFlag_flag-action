@@ -175,8 +175,16 @@ check "enabled yes rejected" 1 "$RC"
 contains "enabled message" '"true" or "false"' "$OUT"
 run_action RF_FLAG=
 check "empty flag rejected" 1 "$RC"
+run_action RF_FLAG=..
+check "dot-dot flag rejected" 1 "$RC"
+run_action RF_FLAG=a/b
+check "slash in flag rejected" 1 "$RC"
+run_action RF_FLAG=ok-flag RF_API_URL=http://evil.example.com
+check "insecure external http api-url rejected" 1 "$RC"
 TOKEN="" run_action RF_FLAG=ok-flag
 check "empty token rejected" 1 "$RC"
+TOKEN=$'rf_bad\ntoken' run_action RF_FLAG=ok-flag
+check "newline in token rejected" 1 "$RC"
 check "no request made for invalid input" "" "$(rec .method 2>/dev/null)"
 
 echo

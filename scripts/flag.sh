@@ -35,19 +35,10 @@ if [ -n "$TOKEN" ]; then
   echo "::add-mask::$TOKEN"
 fi
 
-# jq is on GitHub-hosted runners. Install it elsewhere when we can, otherwise
-# say so plainly.
+# jq is on GitHub-hosted runners. Fail clearly if it is missing on a self-hosted
+# runner instead of running unverified package manager commands as root.
 ensure_jq() {
-  command -v jq >/dev/null 2>&1 && return 0
-  echo "jq not found; attempting to install it"
-  local sudo_cmd=""
-  if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then sudo_cmd="sudo"; fi
-  if command -v apt-get >/dev/null 2>&1; then
-    $sudo_cmd apt-get install -y jq >/dev/null 2>&1 || { $sudo_cmd apt-get update >/dev/null 2>&1 && $sudo_cmd apt-get install -y jq >/dev/null 2>&1; } || true
-  elif command -v brew >/dev/null 2>&1; then
-    brew install jq >/dev/null 2>&1 || true
-  fi
-  command -v jq >/dev/null 2>&1 || fail "jq is required by this action and could not be installed automatically. Install jq on the runner (for example with a step before this one) and try again."
+  command -v jq >/dev/null 2>&1 || fail "jq is required by this action and was not found on the runner. Install jq on the runner (for example with a step before this one) and try again."
 }
 ensure_jq
 command -v curl >/dev/null 2>&1 || fail "curl is required by this action but was not found on the runner."
@@ -55,14 +46,18 @@ command -v curl >/dev/null 2>&1 || fail "curl is required by this action but was
 # ---- Validate inputs -------------------------------------------------------
 [ -n "$TOKEN" ] || fail "The token input is required. Store a RocketFlag API token as a repository secret and pass it as token."
 case "$TOKEN" in
-  *[[:space:]\"\\]*) fail "The token input contains whitespace, quotes or backslashes, so it cannot be a RocketFlag token. Check the secret value." ;;
+  *[[:space:][:cntrl:]\"\\]*) fail "The token input contains whitespace, quotes or backslashes, so it cannot be a RocketFlag token. Check the secret value." ;;
 esac
 [ -n "$FLAG" ] || fail "The flag input is required: set it to the flag id."
+case "$FLAG" in
+  .|..|*/*) fail "The flag input is not a valid flag id." ;;
+esac
 
 API_URL="${API_URL%/}"
 case "$API_URL" in
-  http://*|https://*) ;;
-  *) fail "The api-url input must start with http:// or https://." ;;
+  https://*|http://127.0.0.1*|http://localhost*|http://\[::1\]*) ;;
+  http://*) fail "The api-url input must use https:// (http:// is only allowed for localhost testing)." ;;
+  *) fail "The api-url input must start with https://." ;;
 esac
 
 PATCH_ARGS=()   # jq arguments, built only from inputs that were given
@@ -108,7 +103,12 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 RESP="$WORK/response.json"
 
+CURL_PROTO="=https"
+case "$API_URL" in
+  http://127.0.0.1*|http://localhost*|http://\[::1\]*) CURL_PROTO="=http,https" ;;
+esac
 CURL_ARGS=(--silent --show-error --connect-timeout 10 --max-time 30
+  --proto "$CURL_PROTO"
   --output "$RESP" --write-out '%{http_code}'
   -H "Accept: application/json")
 if [ "$MODE" = "write" ]; then
