@@ -1,5 +1,5 @@
 name: "RocketFlag flag"
-description: "Read or change a RocketFlag feature flag from a workflow: enable or disable it, set a percentage rollout, or replace its cohorts."
+description: "Read or change a RocketFlag feature flag from a workflow: toggle it, set a rollout percentage, or replace cohorts."
 author: "RocketFlag"
 branding:
   icon: "flag"
